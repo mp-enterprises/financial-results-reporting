@@ -49,8 +49,11 @@ select
     koszty_razem,
     zysk_po_kosztach,
     stawka_prowizji,
+    prog_prowizji,
+    stawka_ponad_progiem,
     prowizja_operatora,
     zarobek_partnera,
+    koszty_amazon,
 
     -- zwrot kosztu towaru = różnica między przelewem a faktycznym zarobkiem
     do_zaplaty - zarobek_partnera as zwrot_kosztu_towaru,
@@ -98,7 +101,16 @@ select
         as kontrola_saldo_ok,
     abs(coalesce(saldo_towaru,0) - coalesce(fv_uslugowa,0) - coalesce(do_zaplaty,0)) < 0.01
         as kontrola_do_zaplaty_ok,
-    abs(greatest(coalesce(zysk_po_kosztach,0) * coalesce(stawka_prowizji,0), 0)
+    -- prowizja progowa (od 2026 M09): stawka do progu + stawka_ponad_progiem od nadwyżki
+    abs(
+        case
+            when prog_prowizji is null or stawka_ponad_progiem is null then
+                greatest(coalesce(zysk_po_kosztach,0) * coalesce(stawka_prowizji,0), 0)
+            else greatest(
+                least(coalesce(zysk_po_kosztach,0), prog_prowizji) * coalesce(stawka_prowizji,0)
+                + greatest(coalesce(zysk_po_kosztach,0) - prog_prowizji, 0) * stawka_ponad_progiem,
+                0)
+        end
         - coalesce(prowizja_operatora,0)) < 0.01
         as kontrola_prowizji_ok
 

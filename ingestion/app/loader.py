@@ -28,7 +28,22 @@ SETTLEMENT_COLUMNS = [
     "saldo_towaru", "srednia_cena_szt", "do_zaplaty",
     "prowizja_marketplace_pct", "prowizja_techniczna_pct", "przelicznik_ceny_fv",
     "magazyn_wartosc", "magazyn_szt", "magazyn_sku",
+    "prog_prowizji", "stawka_ponad_progiem", "koszty_amazon",
 ]
+
+
+def oczekiwana_prowizja(zysk: Decimal, stawka: Decimal,
+                        prog: Decimal | None = None,
+                        stawka_ponad: Decimal | None = None) -> Decimal:
+    """Prowizja operatora wg zasad z karty.
+
+    Bez progu:  MAX(0; zysk × stawka).
+    Z progiem (MAIN od 2026 M09): stawka × MIN(zysk; próg)
+        + stawka_ponad × MAX(0; zysk − próg), min. 0.
+    """
+    if prog is None or stawka_ponad is None:
+        return max(Decimal(0), zysk * stawka)
+    return max(Decimal(0), min(zysk, prog) * stawka + max(Decimal(0), zysk - prog) * stawka_ponad)
 
 
 def _upsert_partner(cur, partner_code: str) -> int:
@@ -247,8 +262,11 @@ def run_reconciliation(conn, run_id: int, settlement_ids: dict[str, int],
                  D("fv_partnera_netto") - D("kfv_netto"), D("saldo_towaru"), "error"),
                 ("do_zaplaty = saldo - fv_uslugowa",
                  D("saldo_towaru") - D("fv_uslugowa"), D("do_zaplaty"), "error"),
-                ("prowizja = max(0; zysk_po_kosztach * stawka)",
-                 max(Decimal(0), D("zysk_po_kosztach") * D("stawka_prowizji")),
+                ("prowizja = max(0; zysk_po_kosztach * stawka)"
+                 if s["prog_prowizji"] is None else
+                 "prowizja = stawka * min(zysk; prog) + stawka_ponad * nadwyzka",
+                 oczekiwana_prowizja(D("zysk_po_kosztach"), D("stawka_prowizji"),
+                                     s["prog_prowizji"], s["stawka_ponad_progiem"]),
                  D("prowizja_operatora"), "error"),
                 ("zysk_po_kosztach = zysk_ze_sprzedazy - koszty",
                  D("zysk_ze_sprzedazy") - D("koszty_ogolne") - D("koszty_indywidualne"),

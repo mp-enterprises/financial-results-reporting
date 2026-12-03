@@ -26,7 +26,9 @@ models:
         data_tests:
           - accepted_values: {values: [true], quote: false}
       - name: kontrola_prowizji_ok
-        description: prowizja = MAX(0; zysk po kosztach × stawka)
+        description: >-
+          prowizja = MAX(0; zysk po kosztach × stawka); przy progu (od 2026 M09)
+          stawka × MIN(zysk; próg) + stawka ponad progiem × nadwyżka, min. 0
         data_tests:
           - accepted_values: {values: [true], quote: false}
     data_tests:
