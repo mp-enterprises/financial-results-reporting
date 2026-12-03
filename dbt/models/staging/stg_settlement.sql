@@ -36,6 +36,9 @@ select
     s.zysk_po_kosztach,
     s.stawka_prowizji,
     s.prowizja_operatora,
+    s.prog_prowizji,                                           -- NULL = brak progu (przed 2026 M09)
+    s.stawka_ponad_progiem,
+    s.koszty_amazon,                                           -- MJ od 2026 M10, zawarte w koszty_indywidualne
     s.zysk_po_kosztach - coalesce(s.prowizja_operatora, 0)     as zarobek_partnera,
 
     -- faktura usługowa

@@ -130,6 +130,12 @@ class SettlementFacts:
     magazyn_wartosc: Decimal | None = None
     magazyn_szt: int | None = None
     magazyn_sku: int | None = None
+    # prowizja progowa (MAIN od 2026 M09): stawka_prowizji do progu,
+    # stawka_ponad_progiem od nadwyżki zysku po kosztach ponad prog_prowizji
+    prog_prowizji: Decimal | None = None
+    stawka_ponad_progiem: Decimal | None = None
+    # MJ od 2026 M10: rzeczywiste koszty Amazona (zawarte w koszty_indywidualne)
+    koszty_amazon: Decimal | None = None
 
 
 @dataclass
@@ -226,6 +232,33 @@ def _find_label(rows: Iterable[list[Any]], *candidates: str,
     return None
 
 
+# Opis progu przy stawce prowizji, np.
+# „ponad 50000 zł zysku po kosztach w miesiącu: 30% od nadwyżki (od 2026  M09)”
+PROG_RE = re.compile(
+    r"ponad\s*([\d\s\xa0.,]+?)\s*z[łl].*?(\d+(?:[.,]\d+)?)\s*%\s*od\s*nadwy",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def parse_prog_prowizji(rows: list[list[Any]]) -> tuple[Decimal, Decimal] | None:
+    """Szuka w wierszu stawki prowizji opisu progu. Zwraca (próg PLN, stawka ponad
+    progiem jako ułamek) albo None, gdy karta nie przewiduje progu."""
+    wanted = normalize("stawka prowizji")
+    for row in rows:
+        if not row or wanted not in normalize(row[0]):
+            continue
+        for cell in row[1:]:
+            if not isinstance(cell, str):
+                continue
+            m = PROG_RE.search(cell)
+            if m:
+                prog = to_decimal(m.group(1))
+                stawka = to_decimal(m.group(2).replace(",", "."))
+                if prog is not None and stawka is not None:
+                    return prog, stawka / Decimal(100)
+    return None
+
+
 def _require(value: Any, label: str) -> Decimal:
     d = to_decimal(value)
     if d is None:
@@ -245,6 +278,9 @@ def parse_karta(rows: list[list[Any]]) -> SettlementFacts:
     f.zysk_ze_sprzedazy = to_decimal(g("zysk partnera ze sprzedazy"))
     f.zysk_po_kosztach = to_decimal(g("zysk partnera po kosztach"))
     f.stawka_prowizji = to_decimal(g("stawka prowizji nikcorp", "stawka prowizji"))
+    prog = parse_prog_prowizji(rows)
+    if prog:
+        f.prog_prowizji, f.stawka_ponad_progiem = prog
     f.prowizja_operatora = to_decimal(g("fv ni0"))
     f.fv_bx = to_decimal(g("fv z bx")) or Decimal(0)
     f.usluga_razem = to_decimal(g("usluga koszty ogolne"))
@@ -276,12 +312,25 @@ def parse_karta_mj(rows: list[list[Any]]) -> SettlementFacts:
     g = lambda *lbl: _find_label(rows, *lbl)  # noqa: E731
 
     f.koszty_ogolne = to_decimal(g("koszty ogolne")) or Decimal(0)
-    f.koszty_indywidualne = to_decimal(g("koszty przydzielone", "razem koszty")) or Decimal(0)
     f.koszty_transport = to_decimal(g("koszty przydzielone transport", "koszty przydzielone"))
+    # Od 2026 M10 „Razem koszty” = transport + rzeczywiste koszty Amazona, więc
+    # koszty indywidualne liczymy z sumy (bez kosztów ogólnych), a nie z wiersza
+    # „Koszty przydzielone”. Starsze karty: suma == koszty przydzielone.
+    razem = to_decimal(g("razem koszty"))
+    if razem is not None:
+        f.koszty_indywidualne = razem - f.koszty_ogolne
+    else:
+        f.koszty_indywidualne = to_decimal(g("koszty przydzielone")) or Decimal(0)
+    f.koszty_amazon = to_decimal(g("koszty amazona rzeczywiste"))
     f.zysk_ze_sprzedazy = to_decimal(g("zysk partnera ze sprzedazy"))
     f.zysk_po_kosztach = to_decimal(g("zysk po kosztach"))
     f.stawka_prowizji = to_decimal(g("stawka prowizji"))
-    f.prowizja_operatora = to_decimal(g("prowizja 20", "prowizja"))
+    # Bez ogólnego „prowizja” — pasowałoby do „Usługa MJ (koszty + prowizja)”.
+    # Od M10 wiersz nazywa się „Opłata od zysku: Maks 8% + NIKCORP 12% …”.
+    f.prowizja_operatora = to_decimal(g("prowizja 20", "oplata od zysku"))
+    prog = parse_prog_prowizji(rows)
+    if prog:
+        f.prog_prowizji, f.stawka_ponad_progiem = prog
     f.usluga_razem = to_decimal(g("usluga mj"))
     f.fv_uslugowa = f.usluga_razem            # w kanale MJ usługa == cała faktura
 
